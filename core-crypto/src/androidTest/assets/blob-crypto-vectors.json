@@ -1,0 +1,23 @@
+{
+  "algorithm": "AES-256-GCM",
+  "aadFormat": "utf8(lowercase(blobId))",
+  "vectors": [
+    {
+      "name": "binary-attachment-v1",
+      "blobId": "550e8400-e29b-41d4-a716-446655440000",
+      "keyBase64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+      "nonceBase64": "oKGio6Slpqeoqaqr",
+      "plaintextHex": "416c764e6f746520453245452042696e61727920426c6f622054657374205061796c6f6164200001ff",
+      "ciphertextHex": "a7740a632abf679f2757c2962738a9b011de2030d0db2d0ebc5a43f50b8b2560ab1a289ecb02533ca099e9fa38506aa796ed39e85e390d7712"
+    },
+    {
+      "name": "minimal-1-byte",
+      "blobId": "11111111-2222-4333-8444-555555555555",
+      "keyBase64": "/////////////////////wAAAAAAAAAAAAAAAAAAAAA=",
+      "nonceBase64": "AQIDBAUGBwgJCgsM",
+      "plaintextHex": "2a",
+      "ciphertextHex": "72af8700a2cf3488e7859a5c197f0a1d37"
+    }
+  ]
+}
+

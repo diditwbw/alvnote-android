@@ -1,0 +1,1 @@
+-keep class com.lambdapioneer.argon2kt.** { *; }

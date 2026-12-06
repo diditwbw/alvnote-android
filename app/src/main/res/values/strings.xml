@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">alvnote</string>
+    <string name="action_sync">Sinkron</string>
+    <string name="action_syncing">Sinkron...</string>
+    <string name="action_settings">Setelan</string>
+    <string name="action_lock">Kunci</string>
+    <string name="action_restore">Pulihkan</string>
+    <string name="action_delete_permanent">Hapus Permanen</string>
+    <string name="filter_all_notes">Semua</string>
+    <string name="filter_trash">Tempat Sampah</string>
+    <string name="empty_notes">Belum ada catatan terenkripsi.</string>
+    <string name="empty_trash">Tempat sampah kosong.</string>
+</resources>

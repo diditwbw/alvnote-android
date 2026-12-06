@@ -1,0 +1,130 @@
+{
+  "description": "alvnote KDF cross-platform test vectors",
+  "params": {
+    "argon2id": {
+      "version": "0x13",
+      "memory_kib": 65536,
+      "iterations": 3,
+      "parallelism": 1,
+      "output_len": 64,
+      "secret": "empty",
+      "ad": "empty"
+    },
+    "hkdf": {
+      "hash": "SHA-256",
+      "salt": "empty (-> HashLen zero bytes)",
+      "L": 32,
+      "info_auth": "notes-e2ee-auth-key-v1",
+      "info_kek": "notes-e2ee-encryption-key-v1"
+    },
+    "password_prep": "NFKC then UTF-8"
+  },
+  "vectors": [
+    {
+      "name": "ascii-basic",
+      "password_input_codepoints": [
+        "0x63",
+        "0x6f",
+        "0x72",
+        "0x72",
+        "0x65",
+        "0x63",
+        "0x74",
+        "0x20",
+        "0x68",
+        "0x6f",
+        "0x72",
+        "0x73",
+        "0x65",
+        "0x20",
+        "0x62",
+        "0x61",
+        "0x74",
+        "0x74",
+        "0x65",
+        "0x72",
+        "0x79",
+        "0x20",
+        "0x73",
+        "0x74",
+        "0x61",
+        "0x70",
+        "0x6c",
+        "0x65"
+      ],
+      "password_nfkc_utf8_hex": "636f727265637420686f727365206261747465727920737461706c65",
+      "salt_hex": "000102030405060708090a0b0c0d0e0f",
+      "argon2id_master_hex": "f583c66eb0c983f6be0f1801d34580dba6ce391a35def61fed043c365dc37c52f1c2815097615f218797ed574c7084ed21fd2609b8d0b3706bffd4dec7e6aeb8",
+      "auth_key_hex": "338388753ff4728ad2cd4b5e069c83632591ca23714bed733c765a775d92a624",
+      "kek_hex": "31a7aa0807a60109fe9a9ab31f969dfeeb9f619acb0ae00c0d21fa4e70baab3f"
+    },
+    {
+      "name": "unicode-nfc",
+      "password_input_codepoints": [
+        "0x70",
+        "0xe4",
+        "0x73",
+        "0x73",
+        "0x77",
+        "0xf6",
+        "0x72",
+        "0x64",
+        "0x2d",
+        "0x65e5",
+        "0x672c",
+        "0x8a9e",
+        "0x2d",
+        "0x1f510"
+      ],
+      "password_nfkc_utf8_hex": "70c3a4737377c3b672642de697a5e69cace8aa9e2df09f9490",
+      "salt_hex": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "argon2id_master_hex": "20347bbfff4c3e67309e84d0e1323fa2ca62af757c2e10c1e0f16f5e774074cf9ace8d8769f5f694b042c7eb62dd984f8847034a723d3153153ff2c99dedc980",
+      "auth_key_hex": "d9ea2d50d90882063370b0ef7d2160731d1fd87ac46f59f80a24a4696e594d1e",
+      "kek_hex": "0605b4ce3df0e21055c66a52a1759a60c41f4b2fb9eb34ebaec6382f914b6077"
+    },
+    {
+      "name": "unicode-nfd-same-as-nfc",
+      "password_input_codepoints": [
+        "0x70",
+        "0x61",
+        "0x308",
+        "0x73",
+        "0x73",
+        "0x77",
+        "0x6f",
+        "0x308",
+        "0x72",
+        "0x64",
+        "0x2d",
+        "0x65e5",
+        "0x672c",
+        "0x8a9e",
+        "0x2d",
+        "0x1f510"
+      ],
+      "password_nfkc_utf8_hex": "70c3a4737377c3b672642de697a5e69cace8aa9e2df09f9490",
+      "salt_hex": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "argon2id_master_hex": "20347bbfff4c3e67309e84d0e1323fa2ca62af757c2e10c1e0f16f5e774074cf9ace8d8769f5f694b042c7eb62dd984f8847034a723d3153153ff2c99dedc980",
+      "auth_key_hex": "d9ea2d50d90882063370b0ef7d2160731d1fd87ac46f59f80a24a4696e594d1e",
+      "kek_hex": "0605b4ce3df0e21055c66a52a1759a60c41f4b2fb9eb34ebaec6382f914b6077"
+    },
+    {
+      "name": "fullwidth-compat",
+      "password_input_codepoints": [
+        "0xff30",
+        "0xff41",
+        "0xff53",
+        "0xff53",
+        "0xff11",
+        "0xff12",
+        "0xff13"
+      ],
+      "password_nfkc_utf8_hex": "50617373313233",
+      "salt_hex": "ffffffffffffffffffffffffffffffff",
+      "argon2id_master_hex": "acf90becb7398e4271657a2f7ff999d994f00689675ae62dc039674c4c31cdeb437a0344b2ff9ba2584def1da33ca2f920d24ed98012302f42327024858902b9",
+      "auth_key_hex": "0aef3fcfaf124e6291f308dd8ceb6a1ba3fbef594d1267eed33b5998b8a17374",
+      "kek_hex": "b87c565200d0cf0078c5cf1604486fba7d8f447043e991f380a2f547974b1e75"
+    }
+  ]
+}
+
