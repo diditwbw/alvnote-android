@@ -4,6 +4,7 @@ import android.content.Context
 import com.alvnote.core.crypto.AesGcm
 import com.alvnote.core.crypto.VaultSession
 import com.alvnote.core.data.blob.BlobCache
+import com.alvnote.core.data.db.AttachmentBlobDao
 import com.alvnote.core.data.db.NoteDao
 import com.alvnote.core.data.db.NoteEntity
 import com.alvnote.core.data.network.ApiException
@@ -107,6 +108,8 @@ data class SyncSummary(
     val latestVersion: Long,
     val fullResetPerformed: Boolean = false,
     val massDeletionBlockedCount: Int = 0,
+    val blobUploadErrorCount: Int = 0,
+    val lastBlobUploadError: String? = null,
 )
 
 /**
@@ -120,6 +123,7 @@ class NotesSyncEngine(
     private val vault: VaultSession? = null,
     private val blobCache: BlobCache? = null,
     private val pendingConflictStore: PendingConflictStore? = null,
+    private val attachmentBlobDao: AttachmentBlobDao? = null,
 ) {
     suspend fun sync(
         userId: String,
@@ -132,11 +136,53 @@ class NotesSyncEngine(
         var conflictCount = 0
         var latestVersion = cursorStore.getSinceVersion(userId)
 
-        // 1. Push perubahan lokal yang tertunda (maks 500 per batch sesuai kontrak backend).
+        // 1. Sebelum push catatan: unggah semua blob lampiran lokal (uploaded = false) milik catatan pending.
         val pending = noteDao.pendingSync()
-        if (pending.isNotEmpty()) {
-            val byId = pending.associateBy { it.id }
-            for (batch in pending.chunked(MAX_PUSH_BATCH)) {
+        val blockedByBlobFailure = HashSet<String>()
+        var blobUploadErrorCount = 0
+        var lastBlobUploadError: String? = null
+        if (pending.isNotEmpty() && attachmentBlobDao != null && blobCache != null) {
+            for (entity in pending) {
+                if (entity.isDeleted) continue
+                val pendingBlobs = attachmentBlobDao.getPendingForNote(entity.id)
+                for (blob in pendingBlobs) {
+                    val ciphertext = blobCache.readCiphertext(blob.blobId, blob.path)
+                    if (ciphertext == null) {
+                        blockedByBlobFailure.add(entity.id)
+                        blobUploadErrorCount++
+                        lastBlobUploadError = "File lampiran lokal tidak ditemukan"
+                        break
+                    }
+                    try {
+                        api.uploadAttachment(
+                            accessToken = accessToken,
+                            noteId = blob.noteId,
+                            blobId = blob.blobId,
+                            ciphertext = ciphertext,
+                        )
+                        attachmentBlobDao.markUploaded(blob.blobId)
+                    } catch (apiErr: ApiException) {
+                        blockedByBlobFailure.add(entity.id)
+                        if (apiErr.statusCode == 409 || apiErr.statusCode == 400) {
+                            // 409 ErrBlobIDConflict atau 400: jangan tandai uploaded, catat error agar tampil di UI & lewati catatan ini.
+                            blobUploadErrorCount++
+                            lastBlobUploadError = apiErr.message ?: "HTTP ${apiErr.statusCode}"
+                            break
+                        }
+                        throw apiErr
+                    } catch (t: Throwable) {
+                        blockedByBlobFailure.add(entity.id)
+                        throw t
+                    }
+                }
+            }
+        }
+
+        // 2. Push perubahan lokal yang tertunda (maks 500 per batch sesuai kontrak backend).
+        val pushable = pending.filter { it.id !in blockedByBlobFailure }
+        if (pushable.isNotEmpty()) {
+            val byId = pushable.associateBy { it.id }
+            for (batch in pushable.chunked(MAX_PUSH_BATCH)) {
                 val pushItems = batch.map { entity ->
                     SyncPushNoteItem(
                         id = entity.id,
@@ -242,6 +288,11 @@ class NotesSyncEngine(
                             incoming
                         }
                     }
+                    if (entity.isDeleted) {
+                        // Catatan masuk sampah: hanya hapus blob yang sudah terunggah (uploaded=true),
+                        // pertahankan uploaded=false jika catatan dipulihkan dari sampah.
+                        cleanupLocalBlobsForNote(entity.id, onlyUploaded = true)
+                    }
                     noteDao.upsert(entity)
                     count++
                 }
@@ -337,6 +388,8 @@ class NotesSyncEngine(
             latestVersion = latestVersion,
             fullResetPerformed = fullResetPerformed,
             massDeletionBlockedCount = massDeletionBlockedCount,
+            blobUploadErrorCount = blobUploadErrorCount,
+            lastBlobUploadError = lastBlobUploadError,
         )
     }
 
@@ -352,7 +405,18 @@ class NotesSyncEngine(
 
     private suspend fun deleteNoteAndCachedBlobs(noteId: String) {
         noteDao.getById(noteId)?.let { cleanupBlobsForEntity(it) }
+        cleanupLocalBlobsForNote(noteId, onlyUploaded = false)
         noteDao.deleteById(noteId)
+    }
+
+    private suspend fun cleanupLocalBlobsForNote(noteId: String, onlyUploaded: Boolean) {
+        val cache = blobCache
+        val dao = attachmentBlobDao ?: return
+        for (blob in dao.getByNoteId(noteId)) {
+            if (onlyUploaded && !blob.uploaded) continue
+            cache?.deleteCachedBlob(blob.blobId, blob.path)
+            dao.deleteByBlobId(blob.blobId)
+        }
     }
 
     private suspend fun cleanupBlobsForEntity(entity: NoteEntity) {

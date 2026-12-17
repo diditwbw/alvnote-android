@@ -31,7 +31,14 @@ fun NoteHtmlWebView(
     modifier: Modifier = Modifier,
 ) {
     val colors = AlvnoteTheme.colors
-    val byId = remember(attachments) { attachments.associateBy { it.id } }
+    val byId = remember(attachments) {
+        buildMap {
+            for (att in attachments) {
+                put(att.id, att)
+                att.blobId?.takeIf { it.isNotBlank() }?.let { put(it, att) }
+            }
+        }
+    }
     val document = remember(htmlContent, attachments, colors) {
         buildStyledSanitizedDocument(
             rawHtml = htmlContent,
@@ -160,6 +167,16 @@ private fun buildStyledSanitizedDocument(
           h1, h2, h3, h4 { color: var(--text-primary); margin: 0.9em 0 0.4em; line-height: 1.3; }
           p { margin: 0 0 0.75em; }
           ul, ol { margin: 0 0 0.75em; padding-left: 1.4em; }
+          ul { list-style-type: disc; }
+          ol { list-style-type: decimal; }
+          li { margin-bottom: 0.25em; }
+          hr { border: none; border-top: 1px solid var(--border); margin: 1em 0; }
+          ul[data-type="taskList"], ul.todo-list { list-style: none; padding-left: 0; }
+          ul[data-type="taskList"] li, li.todo-item { display: flex; align-items: flex-start; gap: 8px; }
+          ul[data-type="taskList"] input[type="checkbox"], li.todo-item input[type="checkbox"] { margin-top: 4px; accent-color: var(--primary); }
+          ul[data-type="taskList"] li[data-checked="true"] > div,
+          ul[data-type="taskList"] li[data-checked="true"] p,
+          li.todo-item.todo-checked > span { text-decoration: line-through; color: var(--text-muted); }
           blockquote {
             margin: 0.75em 0;
             padding: 8px 12px;

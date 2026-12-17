@@ -11,6 +11,10 @@ enum class ThemePalette(val label: String) {
     SAGE("Sage Green"),
     GRAPHITE("Graphite"),
     TERRACOTTA("Terracotta"),
+    OCEAN_TEAL("Ocean Teal"),
+    ROSE_QUARTZ("Rose Quartz"),
+    CHARCOAL_NIGHT("Charcoal Night"),
+    SLATE_MONO("Slate Mono"),
 }
 
 enum class ThemeMode(val label: String) {

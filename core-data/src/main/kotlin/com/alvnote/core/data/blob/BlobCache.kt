@@ -1,75 +1,107 @@
 package com.alvnote.core.data.blob
 
 import android.content.Context
-import com.alvnote.core.crypto.AesGcm
+import com.alvnote.core.crypto.BlobCrypto
+import com.alvnote.core.data.db.AttachmentBlobDao
+import com.alvnote.core.data.db.AttachmentBlobEntity
 import com.alvnote.core.data.network.ApiService
 import com.alvnote.core.data.repo.AttachmentRef
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
 
 /**
- * Cache ciphertext lampiran di penyimpanan privat aplikasi. Dekripsi saat dibuka
- * (AAD = UTF-8 dari blobId huruf kecil, nonce dari AttachmentRef).
+ * Penyimpanan lokal ciphertext lampiran di `filesDir/attachments` (dengan fallback baca
+ * ke `cacheDir/blobs` untuk cache unduhan lama). Enkripsi & dekripsi dilakukan lewat
+ * `BlobCrypto` (AES-256-GCM, AAD = utf8(lowercase(blobId)), IV 12 byte acak).
  */
-class BlobCache(context: Context) {
-    private val cacheDir = File(context.cacheDir, "blobs").apply { mkdirs() }
-    private val rng = SecureRandom()
+class BlobCache(
+    private val storageDir: File,
+    private val legacyCacheDir: File? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    constructor(context: Context) : this(
+        storageDir = File(context.filesDir, "attachments").apply { mkdirs() },
+        legacyCacheDir = File(context.cacheDir, "blobs"),
+    )
 
-    suspend fun deleteCachedBlob(blobId: String) {
-        val safeName = blobId.replace(Regex("[^a-z0-9-]"), "_")
-        val file = File(cacheDir, "$safeName.enc")
-        withContext(Dispatchers.IO) {
-            if (file.exists()) {
-                file.delete()
-            }
-        }
+    init {
+        storageDir.mkdirs()
     }
 
-    suspend fun encryptAndUploadAttachment(
+    private fun safeFileName(blobId: String): String =
+        "${blobId.trim().lowercase().replace(Regex("[^a-z0-9-]"), "_")}.enc"
+
+    private fun primaryFile(blobId: String): File = File(storageDir, safeFileName(blobId))
+
+    private fun legacyFile(blobId: String): File? = legacyCacheDir?.let { File(it, safeFileName(blobId)) }
+
+    suspend fun saveLocalAttachment(
         noteId: String,
         bytes: ByteArray,
         mime: String,
         name: String,
-        accessToken: String?,
-        api: ApiService,
+        blobDao: AttachmentBlobDao? = null,
     ): AttachmentRef {
         val blobId = UUID.randomUUID().toString().lowercase()
-        val attId = "att_${blobId.replace("-", "").take(12)}"
-        val key = ByteArray(32).also { rng.nextBytes(it) }
-        return try {
-            val sealed = AesGcm.seal(
-                key = key,
-                aad = blobId.toByteArray(Charsets.UTF_8),
-                plaintext = bytes,
-            )
-            val cachedFile = File(cacheDir, "${blobId.replace(Regex("[^a-z0-9-]"), "_")}.enc")
-            withContext(Dispatchers.IO) {
-                cachedFile.writeBytes(sealed.ciphertextWithTag)
-            }
-            if (!accessToken.isNullOrBlank()) {
-                api.uploadAttachment(
-                    accessToken = accessToken,
-                    noteId = noteId,
-                    blobId = blobId,
-                    ciphertext = sealed.ciphertextWithTag,
-                )
-            }
-            AttachmentRef(
-                id = attId,
-                name = name.ifBlank { "image.jpg" },
-                mime = mime.ifBlank { "image/jpeg" },
-                size = bytes.size.toLong(),
-                kind = "image",
+        val encrypted = BlobCrypto.encrypt(plaintext = bytes, blobId = blobId)
+        val targetFile = primaryFile(blobId)
+        withContext(Dispatchers.IO) {
+            targetFile.parentFile?.mkdirs()
+            targetFile.writeBytes(encrypted.ciphertextWithTag)
+        }
+        blobDao?.upsert(
+            AttachmentBlobEntity(
                 blobId = blobId,
-                key = Base64.getEncoder().encodeToString(key),
-                nonce = Base64.getEncoder().encodeToString(sealed.nonce),
-            )
-        } finally {
-            key.fill(0)
+                noteId = noteId.trim(),
+                path = targetFile.absolutePath,
+                nonce = encrypted.nonceBytes,
+                sizeBytes = bytes.size.toLong(),
+                uploaded = false,
+                createdAt = clock(),
+            ),
+        )
+        val normalizedMime = mime.ifBlank { "application/octet-stream" }
+        val isImage = normalizedMime.lowercase().startsWith("image/")
+        return AttachmentRef(
+            id = blobId,
+            name = name.ifBlank { if (isImage) "image.jpg" else "lampiran" },
+            mime = normalizedMime,
+            size = bytes.size.toLong(),
+            kind = if (isImage) "image" else "file",
+            data = null,
+            blobId = blobId,
+            key = encrypted.keyBase64,
+            nonce = encrypted.nonceBase64,
+        )
+    }
+
+    suspend fun readCiphertext(blobId: String, explicitPath: String? = null): ByteArray? =
+        withContext(Dispatchers.IO) {
+            val candidates = buildList {
+                if (!explicitPath.isNullOrBlank()) add(File(explicitPath))
+                add(primaryFile(blobId))
+                legacyFile(blobId)?.let(::add)
+            }
+            candidates.firstOrNull { it.exists() && it.length() > 0L }?.readBytes()
+        }
+
+    suspend fun deleteCachedBlob(blobId: String, explicitPath: String? = null) {
+        withContext(Dispatchers.IO) {
+            if (!explicitPath.isNullOrBlank()) {
+                File(explicitPath).takeIf { it.exists() }?.delete()
+            }
+            primaryFile(blobId).takeIf { it.exists() }?.delete()
+            legacyFile(blobId)?.takeIf { it.exists() }?.delete()
+        }
+    }
+
+    suspend fun clearAll() {
+        withContext(Dispatchers.IO) {
+            storageDir.listFiles()?.forEach { it.delete() }
+            legacyCacheDir?.listFiles()?.forEach { it.delete() }
         }
     }
 
@@ -77,6 +109,7 @@ class BlobCache(context: Context) {
         ref: AttachmentRef,
         accessToken: String?,
         api: ApiService,
+        blobDao: AttachmentBlobDao? = null,
     ): ByteArray {
         if (!ref.data.isNullOrBlank()) {
             return Base64.getDecoder().decode(ref.data.trim())
@@ -89,29 +122,26 @@ class BlobCache(context: Context) {
             "Metadata kunci lampiran tidak lengkap"
         }
 
-        val cachedFile = File(cacheDir, "${blobId.replace(Regex("[^a-z0-9-]"), "_")}.enc")
-        val ciphertext = withContext(Dispatchers.IO) {
-            if (cachedFile.exists() && cachedFile.length() > 0L) {
-                cachedFile.readBytes()
-            } else {
-                require(!accessToken.isNullOrBlank()) { "Login akun server diperlukan untuk mengunduh lampiran" }
-                val downloaded = api.downloadAttachment(accessToken, blobId)
-                cachedFile.writeBytes(downloaded)
-                downloaded
+        val explicitPath = blobDao?.getByBlobId(blobId)?.path
+        val localCiphertext = readCiphertext(blobId, explicitPath)
+        val ciphertext = if (localCiphertext != null) {
+            localCiphertext
+        } else {
+            require(!accessToken.isNullOrBlank()) { "Login akun server diperlukan untuk mengunduh lampiran" }
+            val downloaded = api.downloadAttachment(accessToken, blobId)
+            val targetFile = primaryFile(blobId)
+            withContext(Dispatchers.IO) {
+                targetFile.parentFile?.mkdirs()
+                targetFile.writeBytes(downloaded)
             }
+            downloaded
         }
 
-        val key = Base64.getDecoder().decode(keyB64)
-        val nonce = Base64.getDecoder().decode(nonceB64)
-        return try {
-            AesGcm.open(
-                key = key,
-                nonce = nonce,
-                aad = blobId.toByteArray(Charsets.UTF_8),
-                ciphertextWithTag = ciphertext,
-            )
-        } finally {
-            key.fill(0)
-        }
+        return BlobCrypto.decrypt(
+            ciphertextWithTag = ciphertext,
+            blobId = blobId,
+            keyBase64 = keyB64,
+            nonceBase64 = nonceB64,
+        )
     }
 }

@@ -1,11 +1,18 @@
 package com.alvnote.core.data.repo
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import com.alvnote.core.crypto.AesGcm
 import com.alvnote.core.crypto.VaultSession
+import com.alvnote.core.data.blob.BlobCache
+import com.alvnote.core.data.db.AttachmentBlobDao
 import com.alvnote.core.data.db.NoteDao
 import com.alvnote.core.data.db.NoteEntity
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.crypto.AEADBadTagException
 
@@ -76,11 +83,23 @@ interface NotesRepository {
     suspend fun setReminderAt(id: String, reminderAt: Long?)
     suspend fun restoreNote(id: String)
     suspend fun purgeNote(id: String)
+    suspend fun addAttachment(noteId: String, uri: Uri): AttachmentRef =
+        error("addAttachment tidak didukung pada implementasi ini")
+    suspend fun addAttachmentBytes(
+        noteId: String,
+        bytes: ByteArray,
+        mime: String,
+        name: String,
+    ): AttachmentRef = error("addAttachmentBytes tidak didukung pada implementasi ini")
 }
 
 class LocalNotesRepository(
     private val noteDao: NoteDao,
     private val vault: VaultSession,
+    private val attachmentBlobDao: AttachmentBlobDao? = null,
+    private val blobCache: BlobCache? = null,
+    private val appContext: Context? = null,
+    private val maxAttachmentBytesProvider: () -> Long = { DEFAULT_MAX_ATTACHMENT_BYTES },
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) : NotesRepository {
 
@@ -284,7 +303,78 @@ class LocalNotesRepository(
     }
 
     override suspend fun purgeNote(id: String) {
-        noteDao.deleteById(id = id.trim())
+        val cleanId = id.trim()
+        val cache = blobCache
+        if (cache != null) {
+            attachmentBlobDao?.getByNoteId(cleanId)?.forEach { blob ->
+                cache.deleteCachedBlob(blob.blobId, blob.path)
+            }
+            val existing = noteDao.getById(cleanId)
+            if (existing != null && existing.encryptedPayload.isNotEmpty() && existing.nonce.isNotEmpty()) {
+                runCatching {
+                    vault.withDek { dek -> tryDecryptEntity(dek, existing) }
+                }.getOrNull()?.attachments?.forEach { att ->
+                    att.blobId?.takeIf { it.isNotBlank() }?.let { cache.deleteCachedBlob(it) }
+                }
+            }
+        }
+        attachmentBlobDao?.deleteByNoteId(cleanId)
+        noteDao.deleteById(id = cleanId)
+    }
+
+    override suspend fun addAttachment(noteId: String, uri: Uri): AttachmentRef {
+        val ctx = checkNotNull(appContext) { "Context diperlukan untuk membaca lampiran dari URI" }
+        val (bytes, mime, name) = withContext(Dispatchers.IO) {
+            val mimeType = ctx.contentResolver.getType(uri) ?: "image/jpeg"
+            var fileName = "gambar.jpg"
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) fileName = cursor.getString(idx) ?: fileName
+                }
+            }
+            val rawBytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: error("Gagal membaca berkas gambar")
+            Triple(rawBytes, mimeType, fileName)
+        }
+        return addAttachmentBytes(noteId = noteId, bytes = bytes, mime = mime, name = name)
+    }
+
+    override suspend fun addAttachmentBytes(
+        noteId: String,
+        bytes: ByteArray,
+        mime: String,
+        name: String,
+    ): AttachmentRef {
+        val cache = checkNotNull(blobCache) { "BlobCache diperlukan untuk menyimpan lampiran lokal" }
+        require(bytes.isNotEmpty()) { "Berkas gambar kosong" }
+        val maxBytes = maxAttachmentBytesProvider()
+        if (maxBytes > 0L && bytes.size.toLong() > maxBytes) {
+            throw IllegalArgumentException(
+                "Ukuran file (${formatBytesHuman(bytes.size.toLong())}) melebihi batas paket Anda (maks. ${formatBytesHuman(maxBytes)})",
+            )
+        }
+        return cache.saveLocalAttachment(
+            noteId = noteId,
+            bytes = bytes,
+            mime = mime,
+            name = name,
+            blobDao = attachmentBlobDao,
+        )
+    }
+
+    companion object {
+        const val DEFAULT_MAX_ATTACHMENT_BYTES = 2L * 1024L * 1024L
+
+        private fun formatBytesHuman(bytes: Long): String {
+            val mb = bytes / (1024.0 * 1024.0)
+            return if (mb >= 1.0) {
+                if (bytes % (1024L * 1024L) == 0L) "${bytes / (1024L * 1024L)} MB"
+                else "%.1f MB".format(mb)
+            } else {
+                "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+            }
+        }
     }
 
     private fun tryDecryptEntity(dek: ByteArray, entity: NoteEntity): DecryptedNote? =

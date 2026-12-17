@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -107,7 +109,7 @@ fun NotesScreen(
     onCreateNotebook: ((String) -> Unit)? = null,
     onSync: (suspend () -> String?)? = null,
     onLoadAttachment: (suspend (AttachmentRef) -> ByteArray)? = null,
-    onUploadImage: (suspend (noteId: String, bytes: ByteArray, mime: String, name: String) -> AttachmentRef)? = null,
+    onAddAttachment: (suspend (noteId: String, uri: Uri) -> AttachmentRef)? = null,
     onScheduleSync: (() -> Unit)? = null,
     onPickingMediaChanged: ((Boolean) -> Unit)? = null,
     onPurgeNote: (suspend (String) -> Unit)? = null,
@@ -160,7 +162,7 @@ fun NotesScreen(
             isSyncing = true
             try {
                 val summary = syncAction()
-                if (showSuccessToast && summary != null) {
+                if (summary != null && (showSuccessToast || summary.startsWith("Gagal unggah"))) {
                     snackbarHostState.showSnackbar(summary)
                 }
             } catch (t: Throwable) {
@@ -243,7 +245,7 @@ fun NotesScreen(
             noteId = noteIdForSession,
             initial = editingNote,
             onLoadAttachment = onLoadAttachment,
-            onUploadImage = onUploadImage,
+            onAddAttachment = onAddAttachment,
             onPickingMediaChanged = onPickingMediaChanged,
             onBack = {
                 isCreating = false
@@ -325,7 +327,10 @@ fun NotesScreen(
                 drawerContentColor = colors.textPrimary,
             ) {
                 Column(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
                 ) {
                     // Logo brand alvnote paling atas di menu samping
                     Row(

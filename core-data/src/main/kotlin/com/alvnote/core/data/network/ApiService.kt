@@ -97,6 +97,57 @@ class ApiException(
     val latestVersion: Long? = null,
 ) : Exception(message)
 
+data class PaymentGatewayDto(
+    val id: String,
+    val name: String,
+    val enabled: Boolean,
+    val sortOrder: Int = 0,
+    val statusLabel: String = "",
+    val description: String = "",
+    val bankName: String = "",
+    val accountNumber: String = "",
+    val accountHolder: String = "",
+    val instruction: String = "",
+)
+
+data class BillingGatewaysResponse(
+    val gateways: List<PaymentGatewayDto> = emptyList(),
+    val adminTelegramUrl: String = "https://t.me/alvnote_admin",
+    val adminWhatsappNumber: String = "6281234567890",
+    val ppnEnabled: Boolean = false,
+    val ppnRatePercent: Double = 11.0,
+)
+
+data class UpgradePlanResponseDto(
+    val message: String,
+    val transactionId: String,
+    val invoiceNumber: String = "",
+    val status: String = "pending",
+    val amountIdr: Long = 0L,
+    val uniqueCode: Int = 0,
+    val paymentMethod: String = "qris_static",
+    val instruction: String = "",
+    val bankName: String = "",
+    val accountNumber: String = "",
+    val accountHolder: String = "",
+)
+
+data class BillingTransactionDto(
+    val id: String,
+    val invoiceNumber: String = "",
+    val planId: String,
+    val amountIdr: Long,
+    val billingCycle: String,
+    val paymentMethod: String,
+    val status: String,
+    val proofBlobId: String = "",
+    val rejectReason: String = "",
+    val createdAt: String = "",
+    val bankName: String = "",
+    val accountNumber: String = "",
+    val accountHolder: String = "",
+)
+
 /** Klien REST ke server Go (pre-login, register/OTP, login, refresh, me). */
 interface ApiService {
     suspend fun preLogin(email: String): PreLoginResponse
@@ -133,6 +184,28 @@ interface ApiService {
     )
 
     suspend fun getBillingPlan(accessToken: String): PlanInfoDto
+
+    suspend fun getBillingGateways(): BillingGatewaysResponse =
+        throw UnsupportedOperationException("getBillingGateways not implemented")
+
+    suspend fun getBillingQrisBytes(): ByteArray? = null
+
+    suspend fun upgradeBillingPlan(
+        accessToken: String,
+        plan: String,
+        billingCycle: String,
+        paymentMethod: String,
+    ): UpgradePlanResponseDto = throw UnsupportedOperationException("upgradeBillingPlan not implemented")
+
+    suspend fun getBillingTransactions(accessToken: String): List<BillingTransactionDto> = emptyList()
+
+    suspend fun uploadBillingProof(
+        accessToken: String,
+        txId: String,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+    ): BillingTransactionDto = throw UnsupportedOperationException("uploadBillingProof not implemented")
 
     suspend fun deleteNotePermanently(accessToken: String, noteId: String)
 }

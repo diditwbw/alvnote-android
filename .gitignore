@@ -13,3 +13,5 @@
 keystore.properties
 PENGEMBANGAN-ANDROID.md
 TESTING.md
+DEPLOY-ANDROID.md
+publish-prod-apk.bat

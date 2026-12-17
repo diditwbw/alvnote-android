@@ -3,6 +3,7 @@ package com.alvnote.core.data.network
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -20,6 +21,15 @@ class OkHttpApiService internal constructor(
     constructor(baseUrl: String) : this(baseUrl = baseUrl, client = defaultClient())
 
     private val normalizedBaseUrl = baseUrl.trimEnd('/')
+
+    private fun apiUrl(path: String): String {
+        val rewritten = if (path.startsWith("/api/") && !path.startsWith("/api/v1/")) {
+            "$API_PREFIX${path.removePrefix("/api")}"
+        } else {
+            path
+        }
+        return "$normalizedBaseUrl$rewritten"
+    }
 
     override suspend fun preLogin(email: String): PreLoginResponse {
         val body = JSONObject().put("email", email.trim().lowercase())
@@ -81,7 +91,7 @@ class OkHttpApiService internal constructor(
 
     override suspend fun me(accessToken: String): UserProfileDto {
         val request = Request.Builder()
-            .url("$normalizedBaseUrl/api/auth/me")
+            .url(apiUrl("/api/auth/me"))
             .header("Authorization", "Bearer $accessToken")
             .get()
             .build()
@@ -92,7 +102,7 @@ class OkHttpApiService internal constructor(
 
     override suspend fun pullNotes(accessToken: String, sinceVersion: Long): SyncPullResponse {
         val request = Request.Builder()
-            .url("$normalizedBaseUrl/api/notes/sync?since_version=$sinceVersion")
+            .url(apiUrl("/api/notes/sync?since_version=$sinceVersion"))
             .header("Authorization", "Bearer $accessToken")
             .get()
             .build()
@@ -128,7 +138,7 @@ class OkHttpApiService internal constructor(
             )
         }
         val request = Request.Builder()
-            .url("$normalizedBaseUrl/api/notes/sync")
+            .url(apiUrl("/api/notes/sync"))
             .header("Authorization", "Bearer $accessToken")
             .post(JSONObject().put("notes", items).toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
@@ -157,7 +167,7 @@ class OkHttpApiService internal constructor(
     override suspend fun downloadAttachment(accessToken: String, blobId: String): ByteArray {
         val encodedId = URLEncoder.encode(blobId.trim(), "UTF-8")
         val request = Request.Builder()
-            .url("$normalizedBaseUrl/api/attachments/$encodedId")
+            .url(apiUrl("/api/attachments/$encodedId"))
             .header("Authorization", "Bearer $accessToken")
             .get()
             .build()
@@ -184,7 +194,7 @@ class OkHttpApiService internal constructor(
         val encodedNoteId = URLEncoder.encode(noteId.trim(), "UTF-8")
         val encodedBlobId = URLEncoder.encode(blobId.trim(), "UTF-8")
         val request = Request.Builder()
-            .url("$normalizedBaseUrl/api/attachments?note_id=$encodedNoteId&blob_id=$encodedBlobId")
+            .url(apiUrl("/api/attachments?note_id=$encodedNoteId&blob_id=$encodedBlobId"))
             .header("Authorization", "Bearer $accessToken")
             .post(ciphertext.toRequestBody(OCTET_STREAM_MEDIA_TYPE))
             .build()
@@ -203,7 +213,7 @@ class OkHttpApiService internal constructor(
 
     override suspend fun getBillingPlan(accessToken: String): PlanInfoDto {
         val request = Request.Builder()
-            .url("$normalizedBaseUrl/api/billing/plan")
+            .url(apiUrl("/api/billing/plan"))
             .header("Authorization", "Bearer $accessToken")
             .get()
             .build()
@@ -223,10 +233,156 @@ class OkHttpApiService internal constructor(
         )
     }
 
+    override suspend fun getBillingGateways(): BillingGatewaysResponse {
+        val request = Request.Builder()
+            .url(apiUrl("/api/billing/gateways"))
+            .get()
+            .build()
+        val json = executeForJson(request)
+        val arr = json.optJSONArray("gateways")
+        val list = buildList {
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val cfg = obj.optJSONObject("config")
+                    add(
+                        PaymentGatewayDto(
+                            id = obj.optString("id"),
+                            name = obj.optString("name"),
+                            enabled = obj.optBoolean("enabled", false),
+                            sortOrder = obj.optInt("sort_order", i),
+                            statusLabel = obj.optString("status_label"),
+                            description = obj.optString("description"),
+                            bankName = cfg?.optString("bank_name").orEmpty(),
+                            accountNumber = cfg?.optString("account_number").orEmpty(),
+                            accountHolder = cfg?.optString("account_holder").orEmpty(),
+                            instruction = cfg?.optString("instruction").orEmpty(),
+                        )
+                    )
+                }
+            }
+        }
+        val contacts = json.optJSONObject("contacts")
+        return BillingGatewaysResponse(
+            gateways = list,
+            adminTelegramUrl = contacts?.optString("admin_telegram_url")?.takeIf { it.isNotBlank() }
+                ?: "https://t.me/alvnote_admin",
+            adminWhatsappNumber = contacts?.optString("admin_whatsapp_number")?.takeIf { it.isNotBlank() }
+                ?: "6281234567890",
+            ppnEnabled = contacts?.optString("ppn_enabled") == "true",
+            ppnRatePercent = contacts?.optString("ppn_rate_percent")?.toDoubleOrNull() ?: 11.0,
+        )
+    }
+
+    override suspend fun getBillingQrisBytes(): ByteArray? {
+        val request = Request.Builder()
+            .url(apiUrl("/api/billing/qris"))
+            .get()
+            .build()
+        return withContext(Dispatchers.IO) {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) null else response.body?.bytes()
+            }
+        }
+    }
+
+    override suspend fun upgradeBillingPlan(
+        accessToken: String,
+        plan: String,
+        billingCycle: String,
+        paymentMethod: String,
+    ): UpgradePlanResponseDto {
+        val body = JSONObject().apply {
+            put("plan", plan)
+            put("billing_cycle", billingCycle)
+            put("payment_method", paymentMethod)
+        }
+        val request = Request.Builder()
+            .url(apiUrl("/api/billing/upgrade"))
+            .header("Authorization", "Bearer $accessToken")
+            .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val json = executeForJson(request)
+        val snapCfg = json.optJSONObject("payment_snapshot")?.optJSONObject("config")
+        return UpgradePlanResponseDto(
+            message = json.optString("message"),
+            transactionId = json.optString("transaction_id"),
+            invoiceNumber = json.optString("invoice_number"),
+            status = json.optString("status", "pending"),
+            amountIdr = json.optLong("amount_idr", 0L),
+            uniqueCode = json.optInt("unique_code", 0),
+            paymentMethod = json.optString("payment_method", paymentMethod),
+            instruction = json.optString("instruction"),
+            bankName = snapCfg?.optString("bank_name").orEmpty(),
+            accountNumber = snapCfg?.optString("account_number").orEmpty(),
+            accountHolder = snapCfg?.optString("account_holder").orEmpty(),
+        )
+    }
+
+    override suspend fun getBillingTransactions(accessToken: String): List<BillingTransactionDto> {
+        val request = Request.Builder()
+            .url(apiUrl("/api/billing/transactions"))
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        val json = executeForJson(request)
+        val arr = json.optJSONArray("transactions") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                add(parseBillingTransaction(arr.getJSONObject(i)))
+            }
+        }
+    }
+
+    override suspend fun uploadBillingProof(
+        accessToken: String,
+        txId: String,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+    ): BillingTransactionDto {
+        val encodedId = URLEncoder.encode(txId.trim(), "UTF-8")
+        val multipart = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart(
+                "file",
+                fileName.ifBlank { "proof.jpg" },
+                bytes.toRequestBody(mimeType.toMediaType()),
+            )
+            .build()
+        val request = Request.Builder()
+            .url(apiUrl("/api/billing/transactions/$encodedId/proof"))
+            .header("Authorization", "Bearer $accessToken")
+            .post(multipart)
+            .build()
+        val json = executeForJson(request)
+        val txObj = json.optJSONObject("transaction") ?: json
+        return parseBillingTransaction(txObj)
+    }
+
+    private fun parseBillingTransaction(obj: JSONObject): BillingTransactionDto {
+        val snapCfg = obj.optJSONObject("payment_snapshot")?.optJSONObject("config")
+        return BillingTransactionDto(
+            id = obj.optString("id"),
+            invoiceNumber = obj.optString("invoice_number"),
+            planId = obj.optString("plan_id"),
+            amountIdr = obj.optLong("amount_idr", 0L),
+            billingCycle = obj.optString("billing_cycle"),
+            paymentMethod = obj.optString("payment_method"),
+            status = obj.optString("status"),
+            proofBlobId = obj.optString("proof_blob_id"),
+            rejectReason = obj.optString("reject_reason"),
+            createdAt = obj.optString("created_at"),
+            bankName = snapCfg?.optString("bank_name").orEmpty(),
+            accountNumber = snapCfg?.optString("account_number").orEmpty(),
+            accountHolder = snapCfg?.optString("account_holder").orEmpty(),
+        )
+    }
+
     override suspend fun deleteNotePermanently(accessToken: String, noteId: String) {
         val encodedId = URLEncoder.encode(noteId.trim(), "UTF-8")
         val request = Request.Builder()
-            .url("$normalizedBaseUrl/api/notes/$encodedId")
+            .url(apiUrl("/api/notes/$encodedId"))
             .header("Authorization", "Bearer $accessToken")
             .delete()
             .build()
@@ -245,7 +401,7 @@ class OkHttpApiService internal constructor(
 
     private suspend fun postJson(path: String, payload: JSONObject): JSONObject {
         val request = Request.Builder()
-            .url("$normalizedBaseUrl$path")
+            .url(apiUrl(path))
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
         return executeForJson(request)
@@ -326,10 +482,19 @@ class OkHttpApiService internal constructor(
     }
 
     companion object {
+        const val API_PREFIX = "/api/v1"
+        const val CLIENT_VERSION = "android-1.0.0"
+
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val OCTET_STREAM_MEDIA_TYPE = "application/octet-stream".toMediaType()
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("X-Client-Version", CLIENT_VERSION)
+                    .build()
+                chain.proceed(req)
+            }
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)

@@ -1,5 +1,4 @@
 <resources>
-    <string name="app_name">alvnote</string>
     <string name="action_sync">Sinkron</string>
     <string name="action_syncing">Sinkron...</string>
     <string name="action_settings">Setelan</string>

@@ -60,6 +60,39 @@ object Kdf {
         }
     }
 
+    /**
+     * Menurunkan kunci mentah langsung dari Argon2id (tanpa HKDF) untuk format cadangan .alvbackup V3.
+     */
+    fun deriveRawKey(
+        password: String,
+        salt: ByteArray,
+        params: KdfParams = KdfParams(memoryKiB = 65536, iterations = 3, parallelism = 1),
+        hashLength: Int = KEY_LEN,
+    ): ByteArray {
+        params.requireWithinBounds()
+        require(salt.size >= 16) { "salt KDF minimal 16 byte" }
+        require(hashLength in 16..64) { "panjang kunci tidak valid" }
+
+        val passwordBytes = normalizePassword(password)
+        return try {
+            val result = synchronized(argonLock) {
+                Argon2Kt().hash(
+                    mode = Argon2Mode.ARGON2_ID,
+                    password = passwordBytes,
+                    salt = salt,
+                    tCostInIterations = params.iterations,
+                    mCostInKibibyte = params.memoryKiB,
+                    parallelism = params.parallelism,
+                    hashLengthInBytes = hashLength,
+                    version = Argon2Version.V13,
+                )
+            }
+            result.rawHashAsByteArray()
+        } finally {
+            passwordBytes.fill(0)
+        }
+    }
+
     internal fun normalizePassword(password: String): ByteArray =
         Normalizer.normalize(password, Normalizer.Form.NFKC).toByteArray(Charsets.UTF_8)
 

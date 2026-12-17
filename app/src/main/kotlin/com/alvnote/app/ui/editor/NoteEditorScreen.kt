@@ -1,7 +1,12 @@
 package com.alvnote.app.ui.editor
 
+import android.content.ContentValues
+import android.content.Context
 import android.graphics.BitmapFactory
-import android.provider.OpenableColumns
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +29,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -66,14 +73,23 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.text.HtmlCompat
 import com.alvnote.app.R
 import com.alvnote.app.ui.components.AlvnoteTextField
@@ -105,7 +121,7 @@ fun NoteEditorScreen(
     noteId: String,
     initial: DecryptedNote?,
     onLoadAttachment: (suspend (AttachmentRef) -> ByteArray)?,
-    onUploadImage: (suspend (noteId: String, bytes: ByteArray, mime: String, name: String) -> AttachmentRef)?,
+    onAddAttachment: (suspend (noteId: String, uri: Uri) -> AttachmentRef)?,
     onPickingMediaChanged: ((Boolean) -> Unit)?,
     onBack: () -> Unit,
     onAutoSave: (suspend (title: String, content: String, attachments: List<AttachmentRef>, color: String?, notebook: String, tags: List<String>) -> Unit)? = null,
@@ -149,12 +165,32 @@ fun NoteEditorScreen(
     var isAutoSaving by remember(noteId) { mutableStateOf(false) }
 
     var showMoreMenu by remember { mutableStateOf(false) }
+    var showInsertBlockSheet by remember { mutableStateOf(false) }
+    var previewAttachment by remember { mutableStateOf<AttachmentRef?>(null) }
+    var downloadStatus by remember { mutableStateOf<String?>(null) }
     var showColorSheet by remember { mutableStateOf(false) }
     var showNotebookDialog by remember { mutableStateOf(false) }
     var showTagDialog by remember { mutableStateOf(false) }
     var isUploadingImage by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }
     var zoomScale by remember { mutableStateOf(1f) }
+
+    fun downloadAttachment(ref: AttachmentRef) {
+        val loader = onLoadAttachment ?: return
+        scope.launch {
+            uploadError = null
+            downloadStatus = null
+            try {
+                val bytes = loader(ref)
+                val savedName = withContext(Dispatchers.IO) {
+                    saveAttachmentToDownloads(context, ref, bytes)
+                }
+                downloadStatus = "Tersimpan di Downloads: $savedName"
+            } catch (t: Throwable) {
+                uploadError = t.message ?: "Gagal mengunduh lampiran"
+            }
+        }
+    }
 
     val currentSnapshot = remember(title, bodyField.text, attachments, selectedColor, notebook, tags) {
         EditorSnapshot(
@@ -264,38 +300,33 @@ fun NoteEditorScreen(
         }
     }
 
-    val pickImageLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent(),
-    ) { uri ->
+    fun handlePickedUri(uri: Uri?) {
         onPickingMediaChanged?.invoke(false)
-        if (uri == null || onUploadImage == null) return@rememberLauncherForActivityResult
+        if (uri == null || onAddAttachment == null) return
         scope.launch {
             isUploadingImage = true
             uploadError = null
             try {
-                val (bytes, mime, name) = withContext(Dispatchers.IO) {
-                    val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
-                    var fileName = "gambar.jpg"
-                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                        if (cursor.moveToFirst()) {
-                            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                            if (idx >= 0) fileName = cursor.getString(idx) ?: fileName
-                        }
-                    }
-                    val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: error("Gagal membaca berkas gambar")
-                    Triple(rawBytes, mimeType, fileName)
-                }
-                val uploadedRef = onUploadImage(noteId, bytes, mime, name)
-                attachments = attachments + uploadedRef
+                val savedRef = onAddAttachment(noteId, uri)
+                attachments = attachments + savedRef
                 isEditing = true
             } catch (t: Throwable) {
-                uploadError = t.message ?: "Gagal mengunggah gambar"
+                uploadError = t.message ?: "Gagal menyimpan lampiran"
             } finally {
                 isUploadingImage = false
             }
         }
     }
+
+    val pickImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+        onResult = ::handlePickedUri,
+    )
+
+    val pickAttachmentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+        onResult = ::handlePickedUri,
+    )
 
     Scaffold(
         containerColor = colors.bgApp,
@@ -304,6 +335,7 @@ fun NoteEditorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(colors.bgApp)
+                    .statusBarsPadding()
                     .padding(horizontal = AlvnoteSpacing.xs, vertical = AlvnoteSpacing.xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -416,7 +448,9 @@ fun NoteEditorScreen(
                 Surface(
                     color = colors.bgSidebar,
                     border = BorderStroke(1.dp, colors.border),
-                    modifier = Modifier.imePadding(),
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .imePadding(),
                 ) {
                     Row(
                         modifier = Modifier
@@ -426,6 +460,28 @@ fun NoteEditorScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        IconButton(
+                            onClick = { showInsertBlockSheet = true },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(colors.primaryLight),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_plus),
+                                contentDescription = "Sisipkan blok",
+                                tint = colors.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+
+                        VerticalDivider(
+                            modifier = Modifier
+                                .height(20.dp)
+                                .padding(horizontal = 4.dp),
+                            color = colors.border,
+                        )
+
                         ToolbarTextButton("B", FontWeight.Bold) {
                             applyWrap("**", "**", "teks tebal")
                         }
@@ -448,7 +504,7 @@ fun NoteEditorScreen(
 
                         ToolbarTextButton("H", FontWeight.Bold) { applyLinePrefix("## ") }
                         ToolbarIconButton(R.drawable.ic_list_bullet, "Daftar") { applyLinePrefix("- ") }
-                        ToolbarIconButton(R.drawable.ic_checklist, "Checklist") { applyLinePrefix("- [ ] ") }
+                        ToolbarIconButton(R.drawable.ic_checklist, "Checklist") { applyLinePrefix("☐ ") }
                         ToolbarIconButton(R.drawable.ic_quote, "Kutipan") { applyLinePrefix("> ") }
                         ToolbarIconButton(R.drawable.ic_code, "Kode") { applyWrap("`", "`", "kode") }
 
@@ -459,7 +515,7 @@ fun NoteEditorScreen(
                             color = colors.border,
                         )
 
-                        if (onUploadImage != null) {
+                        if (onAddAttachment != null) {
                             IconButton(
                                 enabled = !isUploadingImage,
                                 onClick = {
@@ -630,10 +686,25 @@ fun NoteEditorScreen(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
+                    if (downloadStatus != null) {
+                        Text(
+                            text = downloadStatus!!,
+                            color = colors.primary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
 
+                    val markdownTransformation = remember(colors.textMuted, colors.primary, colors.bgSurface) {
+                        MarkdownVisualTransformation(
+                            markerColor = colors.textMuted.copy(alpha = 0.55f),
+                            accentColor = colors.primary,
+                            codeBackground = colors.bgSurface,
+                        )
+                    }
                     BasicTextField(
                         value = bodyField,
                         onValueChange = { updateBodyWithHistory(it) },
+                        visualTransformation = markdownTransformation,
                         textStyle = TextStyle(
                             fontFamily = AlvnoteFontFamily,
                             fontSize = (16 * zoomScale).sp,
@@ -664,21 +735,284 @@ fun NoteEditorScreen(
                     val imageAttachments = remember(attachments) {
                         attachments.filter { it.kind == "image" || it.mime.startsWith("image/") }
                     }
+                    val fileAttachments = remember(attachments) {
+                        attachments.filterNot { it.kind == "image" || it.mime.startsWith("image/") }
+                    }
                     if (imageAttachments.isNotEmpty() && onLoadAttachment != null) {
                         HorizontalDivider(color = colors.border)
                         imageAttachments.forEach { ref ->
-                            Column(verticalArrangement = Arrangement.spacedBy(AlvnoteSpacing.xs)) {
-                                AttachmentImagePreview(
-                                    ref = ref,
-                                    onLoadAttachment = onLoadAttachment,
-                                    maxHeightDp = 240,
-                                )
-                                TextButton(onClick = { attachments = attachments.filterNot { it.id == ref.id } }) {
-                                    Text("Hapus Gambar", color = colors.danger)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.bgSurface,
+                                border = BorderStroke(1.dp, colors.border),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { previewAttachment = ref },
+                            ) {
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    AttachmentImagePreview(
+                                        ref = ref,
+                                        onLoadAttachment = onLoadAttachment,
+                                        maxHeightDp = 240,
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(AlvnoteSpacing.sm),
+                                        horizontalArrangement = Arrangement.spacedBy(AlvnoteSpacing.xs),
+                                    ) {
+                                        IconButton(
+                                            onClick = { previewAttachment = ref },
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.58f)),
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_eye),
+                                                contentDescription = "Preview attachment",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { downloadAttachment(ref) },
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.58f)),
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_download),
+                                                contentDescription = "Download attachment",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { attachments = attachments.filterNot { it.id == ref.id } },
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.58f)),
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_trash),
+                                                contentDescription = "Hapus gambar",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+                    if (fileAttachments.isNotEmpty()) {
+                        HorizontalDivider(color = colors.border)
+                        fileAttachments.forEach { ref ->
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = colors.bgSurface,
+                                border = BorderStroke(1.dp, colors.border),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = AlvnoteSpacing.md, vertical = AlvnoteSpacing.sm),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = ref.name.ifBlank { "Lampiran" },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.textPrimary,
+                                        )
+                                        Text(
+                                            text = "${(ref.size / 1024L).coerceAtLeast(1L)} KB",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textMuted,
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = { previewAttachment = ref }) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_eye),
+                                                contentDescription = "Preview attachment",
+                                                tint = colors.textSecondary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        if (onLoadAttachment != null) {
+                                            IconButton(onClick = { downloadAttachment(ref) }) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_download),
+                                                    contentDescription = "Download attachment",
+                                                    tint = colors.primary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                        IconButton(onClick = { attachments = attachments.filterNot { it.id == ref.id } }) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_trash),
+                                                contentDescription = "Hapus lampiran",
+                                                tint = colors.danger,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (previewAttachment != null) {
+        val activeRef = previewAttachment!!
+        val isImg = activeRef.kind == "image" || activeRef.mime.startsWith("image/")
+        Dialog(
+            onDismissRequest = { previewAttachment = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(AlvnoteSpacing.lg),
+                shape = RoundedCornerShape(16.dp),
+                color = colors.bgApp,
+                border = BorderStroke(1.dp, colors.border),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AlvnoteSpacing.lg, vertical = AlvnoteSpacing.md),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = activeRef.name.ifBlank { "Lampiran" },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (onLoadAttachment != null) {
+                            IconButton(onClick = { downloadAttachment(activeRef) }) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_download),
+                                    contentDescription = "Download attachment",
+                                    tint = colors.primary,
+                                )
+                            }
+                        }
+                        TextButton(onClick = { previewAttachment = null }) {
+                            Text("Tutup")
+                        }
+                    }
+                    HorizontalDivider(color = colors.border)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(AlvnoteSpacing.lg),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isImg && onLoadAttachment != null) {
+                            AttachmentImagePreview(
+                                ref = activeRef,
+                                onLoadAttachment = onLoadAttachment,
+                                maxHeightDp = 480,
+                            )
+                        } else {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(AlvnoteSpacing.sm),
+                            ) {
+                                Text(
+                                    text = "${activeRef.mime} • ${(activeRef.size / 1024L).coerceAtLeast(1L)} KB",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.textSecondary,
+                                )
+                                if (onLoadAttachment != null) {
+                                    TextButton(onClick = { downloadAttachment(activeRef) }) {
+                                        Text("Download Lampiran")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showInsertBlockSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showInsertBlockSheet = false },
+            containerColor = colors.bgApp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = AlvnoteSpacing.lg),
+            ) {
+                Text(
+                    text = "Choose to Insert",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.primary,
+                    modifier = Modifier.padding(horizontal = AlvnoteSpacing.xl, vertical = AlvnoteSpacing.sm),
+                )
+                InsertBlockRow(R.drawable.ic_checklist, "Task list") {
+                    showInsertBlockSheet = false
+                    applyLinePrefix("- [ ] ")
+                }
+                InsertBlockRow(R.drawable.ic_list_bullet, "Outline list") {
+                    showInsertBlockSheet = false
+                    applyLinePrefix("- ")
+                }
+                InsertBlockRow(R.drawable.ic_code, "Horizontal rule") {
+                    showInsertBlockSheet = false
+                    applyWrap("\n---\n", "", "")
+                }
+                InsertBlockRow(R.drawable.ic_code, "Code block") {
+                    showInsertBlockSheet = false
+                    applyWrap("\n```\n", "\n```\n", "kode")
+                }
+                InsertBlockRow(R.drawable.ic_note, "Math & formulas") {
+                    showInsertBlockSheet = false
+                    applyWrap("$$", "$$", "E = mc^2")
+                }
+                InsertBlockRow(R.drawable.ic_quote, "Callout") {
+                    showInsertBlockSheet = false
+                    applyLinePrefix("> 💡 ")
+                }
+                InsertBlockRow(R.drawable.ic_quote, "Quote") {
+                    showInsertBlockSheet = false
+                    applyLinePrefix("> ")
+                }
+                if (onAddAttachment != null) {
+                    InsertBlockRow(R.drawable.ic_image, "Image") {
+                        showInsertBlockSheet = false
+                        onPickingMediaChanged?.invoke(true)
+                        pickImageLauncher.launch("image/*")
+                    }
+                    InsertBlockRow(R.drawable.ic_note, "Attachment") {
+                        showInsertBlockSheet = false
+                        onPickingMediaChanged?.invoke(true)
+                        pickAttachmentLauncher.launch("*/*")
+                    }
+                }
+                InsertBlockRow(R.drawable.ic_list_bullet, "Table") {
+                    showInsertBlockSheet = false
+                    applyWrap("\n| Kolom 1 | Kolom 2 |\n| --- | --- |\n| Data 1 | Data 2 |\n", "", "")
                 }
             }
         }
@@ -908,6 +1242,35 @@ private fun ToolbarIconButton(
 }
 
 @Composable
+private fun InsertBlockRow(
+    iconRes: Int,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val colors = AlvnoteTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = AlvnoteSpacing.xl, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(AlvnoteSpacing.md),
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = colors.textSecondary,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.textPrimary,
+        )
+    }
+}
+
+@Composable
 private fun AttachmentImagePreview(
     ref: AttachmentRef,
     onLoadAttachment: suspend (AttachmentRef) -> ByteArray,
@@ -982,19 +1345,116 @@ private fun hasRichMarkdown(text: String): Boolean =
         text.contains("~~") ||
         text.contains("`") ||
         text.contains("<u>") ||
+        Regex("(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)").containsMatchIn(text) ||
         text.lines().any {
-            it.startsWith("## ") || it.startsWith("- ") || it.startsWith("> ")
+            it.startsWith("## ") || it.startsWith("- ") || it.startsWith("☐ ") || it.startsWith("☑ ") || it.startsWith("> ") || it.trim() == "---"
         }
 
 private fun htmlToCleanEditableText(html: String): String {
     if (html.isBlank()) return ""
-    val withoutImgs = html.replace(Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE), "")
-    return HtmlCompat.fromHtml(withoutImgs, HtmlCompat.FROM_HTML_MODE_COMPACT)
+    var prepared = html
+        .replace(Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("<a\\b[^>]*data-att=[^>]*>.*?</a>", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("<h2\\b[^>]*>(.*?)</h2>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "<p>## $1</p>")
+        .replace(Regex("<blockquote\\b[^>]*>(.*?)</blockquote>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "<p>> $1</p>")
+        .replace(Regex("<li\\b[^>]*(?:data-checked\\s*=\\s*[\"']true[\"']|class\\s*=\\s*[\"'][^\"']*todo-checked[^\"']*[\"'])[^>]*>(.*?)</li>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "<p>☑ $1</p>")
+        .replace(Regex("<li\\b[^>]*>\\s*(?:<label[^>]*>)?\\s*<input\\b[^>]*\\bchecked\\b[^>]*>(.*?)</(?:label|li)>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "<p>☑ $1</p>")
+        .replace(Regex("<li\\b[^>]*>\\s*<input\\b[^>]*\\bchecked\\b[^>]*>\\s*(.*?)</li>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "<p>☑ $1</p>")
+        .replace(Regex("<li\\b[^>]*(?:data-checked\\s*=\\s*[\"']false[\"']|class\\s*=\\s*[\"'][^\"']*todo-item[^\"']*[\"']|data-type\\s*=\\s*[\"'](?:todo-item|taskItem)[\"'])[^>]*>(.*?)</li>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "<p>☐ $1</p>")
+        .replace(Regex("<li\\b[^>]*>\\s*<input\\b[^>]*type\\s*=\\s*[\"']checkbox[\"'][^>]*>\\s*(.*?)</li>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "<p>☐ $1</p>")
+        .replace(Regex("<li\\b[^>]*>\\s*☑\\s*(.*?)</li>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "<p>☑ $1</p>")
+        .replace(Regex("<li\\b[^>]*>\\s*☐\\s*(.*?)</li>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "<p>☐ $1</p>")
+        .replace(Regex("<li\\b[^>]*>\\s*\\[x\\]\\s*(.*?)</li>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "<p>☑ $1</p>")
+        .replace(Regex("<li\\b[^>]*>\\s*\\[\\s*\\]\\s*(.*?)</li>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "<p>☐ $1</p>")
+        .replace(Regex("<li\\b[^>]*>(.*?)</li>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "<p>- $1</p>")
+        .replace(Regex("<input\\b[^>]*>", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("<(strong|b)\\b[^>]*>(.*?)</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "**$2**")
+        .replace(Regex("<(em|i)\\b[^>]*>(.*?)</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "*$2*")
+        .replace(Regex("<(s|del)\\b[^>]*>(.*?)</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "~~$2~~")
+        .replace(Regex("<code\\b[^>]*>(.*?)</code>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "`$1`")
+        .replace(Regex("<u\\b[^>]*>(.*?)</u>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "__UNDERLINE_OPEN__$1__UNDERLINE_CLOSE__")
+    val plain = HtmlCompat.fromHtml(prepared, HtmlCompat.FROM_HTML_MODE_COMPACT)
         .toString()
+        .replace("__UNDERLINE_OPEN__", "<u>")
+        .replace("__UNDERLINE_CLOSE__", "</u>")
         .replace('\u00A0', ' ')
         .replace('\uFFFC', ' ')
+        .replace("\u200B", "")
         .replace(Regex("\n{3,}"), "\n\n")
         .trim()
+    return plain
+}
+
+private class MarkdownVisualTransformation(
+    private val markerColor: Color,
+    private val accentColor: Color,
+    private val codeBackground: Color,
+) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val raw = text.text
+        val styled = buildAnnotatedString {
+            append(raw)
+            // Heading: ## ...
+            Regex("^## .+$", RegexOption.MULTILINE).findAll(raw).forEach { m ->
+                addStyle(SpanStyle(color = markerColor), m.range.first, m.range.first + 3)
+                addStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp), m.range.first + 3, m.range.last + 1)
+            }
+            // Task list: ☑ / - [x] (tercentang -> teks dicoret & redup)
+            Regex("^(?:☑|- \\[[xX]\\]) (.+)$", RegexOption.MULTILINE).findAll(raw).forEach { m ->
+                val textRange = m.groups[1]?.range ?: return@forEach
+                addStyle(SpanStyle(color = accentColor, fontWeight = FontWeight.Bold), m.range.first, textRange.first)
+                addStyle(
+                    SpanStyle(color = markerColor, textDecoration = TextDecoration.LineThrough),
+                    textRange.first,
+                    textRange.last + 1,
+                )
+            }
+            // Task list: ☐ / - [ ] (belum dicentang)
+            Regex("^(?:☐|- \\[ \\]) ", RegexOption.MULTILINE).findAll(raw).forEach { m ->
+                addStyle(SpanStyle(color = accentColor, fontWeight = FontWeight.Bold), m.range.first, m.range.last + 1)
+            }
+            // Quote: > ...
+            Regex("^> .+$", RegexOption.MULTILINE).findAll(raw).forEach { m ->
+                addStyle(SpanStyle(color = accentColor, fontWeight = FontWeight.Bold), m.range.first, m.range.first + 2)
+                addStyle(SpanStyle(fontStyle = FontStyle.Italic), m.range.first + 2, m.range.last + 1)
+            }
+            // Bold: **text**
+            Regex("\\*\\*(.+?)\\*\\*").findAll(raw).forEach { m ->
+                addStyle(SpanStyle(color = markerColor), m.range.first, m.range.first + 2)
+                addStyle(SpanStyle(fontWeight = FontWeight.Bold), m.range.first + 2, m.range.last - 1)
+                addStyle(SpanStyle(color = markerColor), m.range.last - 1, m.range.last + 1)
+            }
+            // Italic: *text* (not **)
+            Regex("(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)").findAll(raw).forEach { m ->
+                addStyle(SpanStyle(color = markerColor), m.range.first, m.range.first + 1)
+                addStyle(SpanStyle(fontStyle = FontStyle.Italic), m.range.first + 1, m.range.last)
+                addStyle(SpanStyle(color = markerColor), m.range.last, m.range.last + 1)
+            }
+            // Underline: <u>text</u>
+            Regex("<u>(.+?)</u>").findAll(raw).forEach { m ->
+                addStyle(SpanStyle(color = markerColor), m.range.first, m.range.first + 3)
+                addStyle(SpanStyle(textDecoration = TextDecoration.Underline), m.range.first + 3, m.range.last - 3)
+                addStyle(SpanStyle(color = markerColor), m.range.last - 3, m.range.last + 1)
+            }
+            // Strikethrough: ~~text~~
+            Regex("~~(.+?)~~").findAll(raw).forEach { m ->
+                addStyle(SpanStyle(color = markerColor), m.range.first, m.range.first + 2)
+                addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough), m.range.first + 2, m.range.last - 1)
+                addStyle(SpanStyle(color = markerColor), m.range.last - 1, m.range.last + 1)
+            }
+            // Inline code: `text`
+            Regex("`(.+?)`").findAll(raw).forEach { m ->
+                addStyle(SpanStyle(color = markerColor), m.range.first, m.range.first + 1)
+                addStyle(
+                    SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground),
+                    m.range.first + 1,
+                    m.range.last,
+                )
+                addStyle(SpanStyle(color = markerColor), m.range.last, m.range.last + 1)
+            }
+        }
+        return TransformedText(styled, OffsetMapping.Identity)
+    }
 }
 
 private fun mergeEditedTextWithAttachments(
@@ -1005,8 +1465,16 @@ private fun mergeEditedTextWithAttachments(
         .split('\n')
         .joinToString("") { line ->
             when {
+                line.trim() == "---" -> "<hr>"
                 line.startsWith("## ") -> "<h2>${formatInline(line.removePrefix("## "))}</h2>"
-                line.startsWith("- [ ] ") -> "<ul><li>☐ ${formatInline(line.removePrefix("- [ ] "))}</li></ul>"
+                line.startsWith("☑ ") ->
+                    "<ul class=\"todo-list\" data-type=\"todo-list\"><li class=\"todo-item todo-checked\" data-type=\"todo-item\"><input type=\"checkbox\" checked=\"\"><span>${formatInline(line.removePrefix("☑ "))}</span></li></ul>"
+                line.startsWith("☐ ") ->
+                    "<ul class=\"todo-list\" data-type=\"todo-list\"><li class=\"todo-item\" data-type=\"todo-item\"><input type=\"checkbox\"><span>${formatInline(line.removePrefix("☐ "))}</span></li></ul>"
+                line.startsWith("- [x] ") || line.startsWith("- [X] ") ->
+                    "<ul class=\"todo-list\" data-type=\"todo-list\"><li class=\"todo-item todo-checked\" data-type=\"todo-item\"><input type=\"checkbox\" checked=\"\"><span>${formatInline(line.substring(6))}</span></li></ul>"
+                line.startsWith("- [ ] ") ->
+                    "<ul class=\"todo-list\" data-type=\"todo-list\"><li class=\"todo-item\" data-type=\"todo-item\"><input type=\"checkbox\"><span>${formatInline(line.removePrefix("- [ ] "))}</span></li></ul>"
                 line.startsWith("- ") -> "<ul><li>${formatInline(line.removePrefix("- "))}</li></ul>"
                 line.startsWith("> ") -> "<blockquote>${formatInline(line.removePrefix("> "))}</blockquote>"
                 line.isBlank() -> "<p><br></p>"
@@ -1015,8 +1483,11 @@ private fun mergeEditedTextWithAttachments(
         }
     val imgTags = attachments
         .filter { it.kind == "image" || it.mime.startsWith("image/") }
-        .joinToString("") { ref -> "<p><img data-att=\"${ref.id}\" alt=\"${ref.name}\"></p>" }
-    return htmlBody + imgTags
+        .joinToString("") { ref -> "<p><img data-att=\"${ref.blobId ?: ref.id}\" alt=\"${ref.name}\"></p>" }
+    val fileTags = attachments
+        .filterNot { it.kind == "image" || it.mime.startsWith("image/") }
+        .joinToString("") { ref -> "<p><a data-att=\"${ref.blobId ?: ref.id}\">${ref.name}</a></p>" }
+    return htmlBody + imgTags + fileTags
 }
 
 private fun formatInline(raw: String): String {
@@ -1046,4 +1517,36 @@ private fun decodeSampledBitmap(bytes: ByteArray, maxDimensionPx: Int = 2048): I
     }
     val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+}
+
+private fun saveAttachmentToDownloads(
+    context: Context,
+    ref: AttachmentRef,
+    bytes: ByteArray,
+): String {
+    val cleanName = ref.name.ifBlank { "lampiran" }
+        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+    val mime = ref.mime.ifBlank { "application/octet-stream" }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
+            put(MediaStore.Downloads.MIME_TYPE, mime)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: error("Gagal membuat berkas di Downloads")
+        resolver.openOutputStream(uri)?.use { it.write(bytes) }
+            ?: error("Gagal menulis berkas ke Downloads")
+        values.clear()
+        values.put(MediaStore.Downloads.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        return cleanName
+    }
+    @Suppress("DEPRECATION")
+    val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+    dir.mkdirs()
+    val outFile = java.io.File(dir, cleanName)
+    outFile.writeBytes(bytes)
+    return outFile.name
 }

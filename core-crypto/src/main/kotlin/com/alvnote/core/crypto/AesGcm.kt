@@ -20,8 +20,18 @@ object AesGcm {
     private val rng = SecureRandom()
 
     fun seal(key: ByteArray, aad: ByteArray, plaintext: ByteArray): Sealed {
-        require(key.size == KEY_SIZE) { "kunci AES-256 harus 32 byte" }
         val nonce = ByteArray(NONCE_SIZE).also { rng.nextBytes(it) }
+        return sealWithNonce(key = key, nonce = nonce, aad = aad, plaintext = plaintext)
+    }
+
+    internal fun sealWithNonce(
+        key: ByteArray,
+        nonce: ByteArray,
+        aad: ByteArray,
+        plaintext: ByteArray,
+    ): Sealed {
+        require(key.size == KEY_SIZE) { "kunci AES-256 harus 32 byte" }
+        require(nonce.size == NONCE_SIZE) { "nonce AES-GCM harus 12 byte" }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
         if (aad.isNotEmpty()) cipher.updateAAD(aad)

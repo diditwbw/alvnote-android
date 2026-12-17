@@ -240,6 +240,154 @@ fun alvnoteColorsFor(palette: ThemePalette, isDark: Boolean): AlvnoteColors = wh
             danger = WebTokensRootDataPaletteTerracotta.danger,
         )
     }
+    ThemePalette.OCEAN_TEAL -> if (isDark) {
+        AlvnoteColors(
+            primary = Color(0xFF2BA6A0),
+            primaryHover = Color(0xFF38BDB6),
+            primaryLight = Color(0x2E2BA6A0),
+            bgApp = Color(0xFF0D191E),
+            bgSidebar = Color(0xFF122229),
+            bgSurface = Color(0xFF182C35),
+            bgSelected = Color(0xFF1D3843),
+            border = Color(0xFF24424F),
+            textPrimary = Color(0xFFEFF7F8),
+            textSecondary = Color(0xFFA6C3CA),
+            textMuted = Color(0xFF6E8E97),
+            success = Color(0xFF2BA6A0),
+            info = Color(0xFF38BDF8),
+            warning = Color(0xFFF59E0B),
+            danger = Color(0xFFEF4444),
+        )
+    } else {
+        AlvnoteColors(
+            primary = Color(0xFF0F4C5C),
+            primaryHover = Color(0xFF0B3A47),
+            primaryLight = Color(0xFFE2F3F4),
+            bgApp = Color(0xFFFBF8F3),
+            bgSidebar = Color(0xFFEFE8DA),
+            bgSurface = Color(0xFFE8DFD0),
+            bgSelected = Color(0xFFE2F3F4),
+            border = Color(0xFFDDD2BF),
+            textPrimary = Color(0xFF0E2A33),
+            textSecondary = Color(0xFF355560),
+            textMuted = Color(0xFF6B8790),
+            success = Color(0xFF2BA6A0),
+            info = Color(0xFF38BDF8),
+            warning = Color(0xFFF59E0B),
+            danger = Color(0xFFEF4444),
+        )
+    }
+    ThemePalette.ROSE_QUARTZ -> if (isDark) {
+        AlvnoteColors(
+            primary = Color(0xFFE88A9D),
+            primaryHover = Color(0xFFF0A1B1),
+            primaryLight = Color(0x2EE88A9D),
+            bgApp = Color(0xFF1A1215),
+            bgSidebar = Color(0xFF22171B),
+            bgSurface = Color(0xFF2C1E23),
+            bgSelected = Color(0xFF3A262D),
+            border = Color(0xFF442D35),
+            textPrimary = Color(0xFFFCF2F4),
+            textSecondary = Color(0xFFD4B4BC),
+            textMuted = Color(0xFF96757D),
+            success = Color(0xFF20C997),
+            info = Color(0xFF38BDF8),
+            warning = Color(0xFFF59E0B),
+            danger = Color(0xFFEF4444),
+        )
+    } else {
+        AlvnoteColors(
+            primary = Color(0xFFB5475E),
+            primaryHover = Color(0xFF9B3A4E),
+            primaryLight = Color(0xFFFCEEEF),
+            bgApp = Color(0xFFFFF9F7),
+            bgSidebar = Color(0xFFF9EFEF),
+            bgSurface = Color(0xFFF3E3E3),
+            bgSelected = Color(0xFFFCEEEF),
+            border = Color(0xFFEAD2D4),
+            textPrimary = Color(0xFF3B1E25),
+            textSecondary = Color(0xFF6B434C),
+            textMuted = Color(0xFF9D7880),
+            success = Color(0xFF20C997),
+            info = Color(0xFF38BDF8),
+            warning = Color(0xFFF59E0B),
+            danger = Color(0xFFEF4444),
+        )
+    }
+    ThemePalette.CHARCOAL_NIGHT -> if (isDark) {
+        AlvnoteColors(
+            primary = Color(0xFFF5A524),
+            primaryHover = Color(0xFFFBBF24),
+            primaryLight = Color(0x2EF5A524),
+            bgApp = Color(0xFF1E2127),
+            bgSidebar = Color(0xFF14161A),
+            bgSurface = Color(0xFF2B2F36),
+            bgSelected = Color(0x29F5A524),
+            border = Color(0xFF363B44),
+            textPrimary = Color(0xFFF3F4F6),
+            textSecondary = Color(0xFFB0B6C1),
+            textMuted = Color(0xFF7A8291),
+            success = Color(0xFF20C997),
+            info = Color(0xFF38BDF8),
+            warning = Color(0xFFF5A524),
+            danger = Color(0xFFEF4444),
+        )
+    } else {
+        AlvnoteColors(
+            primary = Color(0xFFD9820B),
+            primaryHover = Color(0xFFB86B06),
+            primaryLight = Color(0xFFFEF4E2),
+            bgApp = Color(0xFFFAF9F6),
+            bgSidebar = Color(0xFFF1EFEA),
+            bgSurface = Color(0xFFE7E4DD),
+            bgSelected = Color(0xFFFEF4E2),
+            border = Color(0xFFDCD8CE),
+            textPrimary = Color(0xFF14161A),
+            textSecondary = Color(0xFF434852),
+            textMuted = Color(0xFF7C828E),
+            success = Color(0xFF20C997),
+            info = Color(0xFF38BDF8),
+            warning = Color(0xFFF5A524),
+            danger = Color(0xFFEF4444),
+        )
+    }
+    ThemePalette.SLATE_MONO -> if (isDark) {
+        AlvnoteColors(
+            primary = Color(0xFF9BD131),
+            primaryHover = Color(0xFFADE048),
+            primaryLight = Color(0x2E9BD131),
+            bgApp = Color(0xFF14181D),
+            bgSidebar = Color(0xFF1B2027),
+            bgSurface = Color(0xFF242A33),
+            bgSelected = Color(0x299BD131),
+            border = Color(0xFF323A46),
+            textPrimary = Color(0xFFF4F6F8),
+            textSecondary = Color(0xFFA6B0BD),
+            textMuted = Color(0xFF6F7A87),
+            success = Color(0xFF9BD131),
+            info = Color(0xFF38BDF8),
+            warning = Color(0xFFF59E0B),
+            danger = Color(0xFFEF4444),
+        )
+    } else {
+        AlvnoteColors(
+            primary = Color(0xFF6E9F14),
+            primaryHover = Color(0xFF5A850E),
+            primaryLight = Color(0xFFEDF7D7),
+            bgApp = Color(0xFFF4F6F8),
+            bgSidebar = Color(0xFFE8ECF1),
+            bgSurface = Color(0xFFDDE2E8),
+            bgSelected = Color(0xFFEDF7D7),
+            border = Color(0xFFCBD3DC),
+            textPrimary = Color(0xFF2F3640),
+            textSecondary = Color(0xFF525C69),
+            textMuted = Color(0xFF828D9B),
+            success = Color(0xFF6E9F14),
+            info = Color(0xFF38BDF8),
+            warning = Color(0xFFF59E0B),
+            danger = Color(0xFFEF4444),
+        )
+    }
 }
 
 fun materialColorSchemeFor(colors: AlvnoteColors, isDark: Boolean): ColorScheme =

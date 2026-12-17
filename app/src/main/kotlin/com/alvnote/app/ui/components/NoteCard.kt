@@ -31,7 +31,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.text.HtmlCompat
 import com.alvnote.app.R
 import com.alvnote.app.ui.theme.AlvnoteSpacing
 import com.alvnote.app.ui.theme.AlvnoteTheme
@@ -51,14 +50,6 @@ fun NoteCard(
 ) {
     val colors = AlvnoteTheme.colors
     val accentColor = remember(note.color) { parseNoteColor(note.color) }
-    val previewText = remember(note.content) {
-        val withoutImgs = note.content.replace(Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE), "")
-        HtmlCompat.fromHtml(withoutImgs, HtmlCompat.FROM_HTML_MODE_COMPACT)
-            .toString()
-            .replace('\u00A0', ' ')
-            .replace('\uFFFC', ' ')
-            .trim()
-    }
     val imageCount = remember(note.attachments) {
         note.attachments.count { it.kind == "image" || it.mime.startsWith("image/") }
     }
@@ -191,24 +182,6 @@ fun NoteCard(
                         )
                     }
                 }
-            }
-
-            if (note.isLocked) {
-                Spacer(modifier = Modifier.height(AlvnoteSpacing.xs))
-                Text(
-                    text = "Catatan terkunci",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textMuted,
-                )
-            } else if (previewText.isNotBlank()) {
-                Spacer(modifier = Modifier.height(AlvnoteSpacing.xs))
-                Text(
-                    text = previewText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textSecondary,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
 
             if (imageCount > 0 || note.tags.isNotEmpty()) {

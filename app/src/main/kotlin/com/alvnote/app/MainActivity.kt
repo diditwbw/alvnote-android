@@ -12,12 +12,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import com.alvnote.app.settings.BiometricPromptHelper
 import com.alvnote.app.ui.auth.AuthScreen
 import com.alvnote.app.ui.lock.LockScreen
 import com.alvnote.app.ui.notes.NotesScreen
 import com.alvnote.app.ui.settings.SettingsScreen
 import com.alvnote.app.ui.theme.AlvnoteTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
     private val container by lazy { (application as AlvnoteApp).container }
@@ -70,6 +72,13 @@ class MainActivity : FragmentActivity() {
                                 biometricVaultStore = container.biometricVaultStore,
                                 vaultSession = container.vault,
                                 session = authSession,
+                                apiService = container.apiService,
+                                notesRepository = container.notesRepository,
+                                blobCache = container.blobCache,
+                                attachmentBlobDao = container.database.attachmentBlobDao(),
+                                onPlanUpdated = {
+                                    lifecycleScope.launch { container.refreshPlanEntitlements() }
+                                },
                                 onBack = { showSettings = false },
                                 onLockVault = {
                                     showSettings = false
@@ -94,15 +103,19 @@ class MainActivity : FragmentActivity() {
                                 onSync = if (authSession != null) {
                                     {
                                         container.syncNow()?.let {
-                                            "Tersinkron (push ${it.pushedCount}, pull ${it.pulledCount})"
+                                            if (it.blobUploadErrorCount > 0) {
+                                                "Gagal unggah ${it.blobUploadErrorCount} lampiran: ${it.lastBlobUploadError ?: "periksa lampiran"}"
+                                            } else {
+                                                "Tersinkron (push ${it.pushedCount}, pull ${it.pulledCount})"
+                                            }
                                         }
                                     }
                                 } else {
                                     null
                                 },
                                 onLoadAttachment = { ref -> container.loadAttachmentBytes(ref) },
-                                onUploadImage = { noteId, bytes, mime, name ->
-                                    container.uploadImageAttachment(noteId, bytes, mime, name)
+                                onAddAttachment = { noteId, uri ->
+                                    container.addLocalAttachment(noteId, uri)
                                 },
                                 onScheduleSync = if (authSession != null) {
                                     { container.scheduleBackgroundSync() }

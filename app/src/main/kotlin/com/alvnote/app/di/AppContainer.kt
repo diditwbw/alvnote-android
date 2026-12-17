@@ -1,6 +1,7 @@
 package com.alvnote.app.di
 
 import android.content.Context
+import android.net.Uri
 import androidx.room.Room
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
@@ -45,12 +46,26 @@ class AppContainer(context: Context) {
 
     val vault = VaultSession()
 
+    val blobCache = BlobCache(context)
+
     val database: AppDatabase =
-        Room.databaseBuilder(context, AppDatabase::class.java, "alvnote.db").build()
+        Room.databaseBuilder(context, AppDatabase::class.java, "alvnote.db")
+            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .build()
+
+    val authSessionStore = AuthSessionStore(context)
+    private val _planEntitlements = MutableStateFlow(
+        PlanEntitlements.fromTier(authSessionStore.load()?.tier),
+    )
+    val planEntitlements: StateFlow<PlanEntitlements> = _planEntitlements.asStateFlow()
 
     val notesRepository: NotesRepository = LocalNotesRepository(
         noteDao = database.noteDao(),
         vault = vault,
+        attachmentBlobDao = database.attachmentBlobDao(),
+        blobCache = blobCache,
+        appContext = appContext,
+        maxAttachmentBytesProvider = { _planEntitlements.value.maxAttachmentBytes },
     )
 
     val vaultStore = LocalVaultStore(context)
@@ -60,15 +75,16 @@ class AppContainer(context: Context) {
     @Volatile
     var isPickingExternalMedia: Boolean = false
 
-    val authSessionStore = AuthSessionStore(context)
     val authController = AuthController(
         api = apiService,
         sessionStore = authSessionStore,
         vaultController = vaultController,
-        onAccountSwitch = { database.noteDao().deleteAll() },
+        onAccountSwitch = {
+            database.noteDao().deleteAll()
+            database.attachmentBlobDao().deleteAll()
+            blobCache.clearAll()
+        },
     )
-
-    val blobCache = BlobCache(context)
 
     val syncCursorStore = SharedPrefsSyncCursorStore(context)
     val syncEngine = NotesSyncEngine(
@@ -78,12 +94,8 @@ class AppContainer(context: Context) {
         vault = vault,
         blobCache = blobCache,
         pendingConflictStore = SharedPrefsPendingConflictStore(context),
+        attachmentBlobDao = database.attachmentBlobDao(),
     )
-
-    private val _planEntitlements = MutableStateFlow(
-        PlanEntitlements.fromTier(authController.session.value?.tier),
-    )
-    val planEntitlements: StateFlow<PlanEntitlements> = _planEntitlements.asStateFlow()
 
     suspend fun refreshPlanEntitlements() {
         val current = authController.session.value
@@ -115,38 +127,13 @@ class AppContainer(context: Context) {
 
     suspend fun loadAttachmentBytes(ref: AttachmentRef): ByteArray {
         val current = authController.session.value
+        val blobDao = database.attachmentBlobDao()
         return try {
-            blobCache.openAttachment(ref = ref, accessToken = current?.accessToken, api = apiService)
-        } catch (apiErr: ApiException) {
-            if (apiErr.statusCode == 401 && current != null && !current.refreshToken.isNullOrBlank()) {
-                val refreshed = apiService.refresh(current.refreshToken)
-                val updated = current.copy(
-                    accessToken = refreshed.token,
-                    refreshToken = refreshed.refreshToken ?: current.refreshToken,
-                )
-                authSessionStore.save(updated)
-                blobCache.openAttachment(ref = ref, accessToken = updated.accessToken, api = apiService)
-            } else {
-                throw apiErr
-            }
-        }
-    }
-
-    suspend fun uploadImageAttachment(
-        noteId: String,
-        bytes: ByteArray,
-        mime: String,
-        name: String,
-    ): AttachmentRef {
-        val current = authController.session.value
-        return try {
-            blobCache.encryptAndUploadAttachment(
-                noteId = noteId,
-                bytes = bytes,
-                mime = mime,
-                name = name,
+            blobCache.openAttachment(
+                ref = ref,
                 accessToken = current?.accessToken,
                 api = apiService,
+                blobDao = blobDao,
             )
         } catch (apiErr: ApiException) {
             if (apiErr.statusCode == 401 && current != null && !current.refreshToken.isNullOrBlank()) {
@@ -156,19 +143,20 @@ class AppContainer(context: Context) {
                     refreshToken = refreshed.refreshToken ?: current.refreshToken,
                 )
                 authSessionStore.save(updated)
-                blobCache.encryptAndUploadAttachment(
-                    noteId = noteId,
-                    bytes = bytes,
-                    mime = mime,
-                    name = name,
+                blobCache.openAttachment(
+                    ref = ref,
                     accessToken = updated.accessToken,
                     api = apiService,
+                    blobDao = blobDao,
                 )
             } else {
                 throw apiErr
             }
         }
     }
+
+    suspend fun addLocalAttachment(noteId: String, uri: Uri): AttachmentRef =
+        notesRepository.addAttachment(noteId = noteId, uri = uri)
 
     fun scheduleBackgroundSync() {
         val current = authController.session.value ?: return
